@@ -139,6 +139,25 @@ python audio/speakers.py remove  # 单独卸载音效、恢复安装前的设置
 也可在 EasyEffects 输出预设中临时切换。首次试听建议从小音量开始，对比时尽量匹配听感响度，
 应用及系统音量均不要超过 100%。主程序的卸载脚本不影响这个独立组件。
 
+## KDE 锁屏直接使用指纹（可选）
+
+本机 FocalTech FT93xx ESS（`2808:1579`）由 `libfprint` 的 `focaltech_moc` 支持。
+在 KDE 用户设置中录入指纹，用 `fprintd-list "$USER"` 和 `fprintd-verify` 验证后再应用。
+本机 Plasma 6.8.4 在 `Component.onCompleted` 强制显示密码框时可能尚无窗口。
+参考上游的 `kde-lock-immediate`，这里只调整原有认证定时器的启动条件，窗口就绪后即使密码框隐藏也能监听。
+不更改 PAM、密码校验、登录管理器或指纹模板。锁屏期间持续监听可能增加耗电。
+
+```sh
+python -I fingerprint/lockscreen.py check
+sudo /usr/bin/python -I fingerprint/lockscreen.py install
+# Meta+L 锁屏，等几秒，不碰键鼠，轻触已录入的手指
+sudo /usr/bin/python -I fingerprint/lockscreen.py remove  # 需要还原时执行
+```
+
+此补丁修改 `plasma-desktop` 包的 `LockScreenUi.qml`，影响使用该锁屏界面的所有用户，
+原文件备份在 `/var/lib/xingyao/`。Plasma 升级可能恢复原版。脚本只接受已核对的文件哈希，
+遇到新版会停止，不自动重打补丁。与托盘独立安装及卸载。
+
 ## 验证和参考
 
 `cargo test --locked` 使用模拟 EC；`python tests/tray.py` 在 KDE 下临时注册托盘并读取菜单，
