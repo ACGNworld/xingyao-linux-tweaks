@@ -29,3 +29,16 @@ CPU 0 的 `scaling_cur_freq` 和 coretemp Package 温度每 250 ms 采样一次�
 `thermald.service`，IETM `current_uuid` 为 INVALID、`available_uuids` 为 UNKNOWN。
 本测试同时切换 EC 与 KDE，无法单独归因于 EC。单线程短测未触及功耗限制，不能说明持续多核负载下的性能，
 也不能证明其他固件温控机制无效。未安装 thermald 或写入 RAPL；本机 thermald 对 OEM 策略的支持仍未验证。
+
+## 内置扬声器
+
+Windows `Driver/Package/17.Nahimic` 与 DriverStore 的 `NH3ProductSettings.cab` SHA-256 一致。
+`Devices/1D05C008_InternalSpeakers.nsx` 指定 250 Hz 低频增强中心，500–4000 Hz 人声带，
+并启用设备级动态控制和主限幅。`AudioProfiles/Music.nsx` 关闭场景压缩、立体声扩展和环绕；
+设备级保护仍独立存在。Linux 的两套新预设参考这些设置，不等同于 Windows 专有 APO。
+全能均衡预设在 900–4500 Hz 使用 -32 dB 阈值、3:1 压缩和 +8 dB 补偿。
+自然和温暖版改为 -18 dB、1.5:1、+1.5 dB，并去掉多段压缩器的 +4.5 dB 总增益。
+
+数字链路对比：48 kHz 双声道同相白噪声，同一秒样本分别乘 0.03、0.30，输入相差 20 dB；
+从临时虚拟输出的 monitor 读取稳态 0.5 秒 RMS。全能均衡、自然、温暖的两段输出分别相差
+13.84、17.15、17.88 dB。数值只反映该信号下的压缩程度，不代表扬声器实测频响或声压。

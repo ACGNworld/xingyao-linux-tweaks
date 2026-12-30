@@ -2,6 +2,7 @@
 """Install PTL speaker tuning locally. Do not redistribute OEM tuning files."""
 import argparse
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ UNIT = CONF / "systemd/user/xingyao-speakers.service"
 BACKUP = CONF / "xingyao/speaker-backup"
 SINK = "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker__sink"
 PRESET = "星耀 PTL - 全能均衡"
+PROFILES = {"natural": "星耀 PTL - 自然", "warm": "星耀 PTL - 温暖", "balanced": PRESET}
 FLAT = "星耀 PTL - 直通"
 KERNEL = "xingyao-1d05c008"
 IRS_SHA = "c2b22dcad0a243411d7e8fd6ac28cafec1a1d3e43588a2b93c44fd2cc7d7cee2"
@@ -49,7 +51,48 @@ def kernel(cab):
                         16, 3, 2, 48000, 384000, 8, 32, b"data", len(samples)) + samples)
 
 
-def output_files(cab):
+def tuned(original, warm=False):
+    """Keep the OEM FIR. Reduce gain and compression after speaker correction."""
+    preset = copy.deepcopy(original)
+    out = preset["output"]
+    # Keep sub-bass out of the drivers. No synthetic bass or de-essing in natural.
+    for plugin in ("bass_enhancer#0", "deesser#0"):
+        if warm and plugin == "bass_enhancer#0":
+            out[plugin].update(amount=-10.0, harmonics=3.0)
+            continue
+        out["plugins_order"].remove(plugin)
+        del out[plugin]
+    eq = out["equalizer#0"]
+    eq["pitch-left"] = eq["pitch-right"] = 0.0
+    # The FIR itself has a strong 10–12 kHz lift. Avoid an extra treble shelf.
+    bands = [
+        (250, 3.5 if warm else 2.0, 2.02, 0.71),
+        (1250, -2.5, 2.0, 0.71),
+        (1414, 1.5 if warm else 2.0, 0.45, 2.75),
+        (3200, 0.5 if warm else 1.0, 1.1, 1.24),
+        (8000, -1.5 if warm else 0.0, 0.707, 1.92),
+    ]
+    for channel in ("left", "right"):
+        for i, (freq, gain, q, width) in enumerate(bands):
+            eq[channel][f"band{i}"].update(frequency=float(freq), gain=gain, q=q, width=width)
+    comp = out["multiband_compressor#0"]
+    comp["output-gain"] = 0.0
+    # Maintain stronger excursion control below 200 Hz and relax the mids.
+    for i, (threshold, ratio, attack, release, makeup) in enumerate([
+        (-24, 4.0, 8, 140, 1.0),
+        (-20, 2.2, 14, 120, 2.0),
+        (-18, 1.5, 18, 120, 1.5),
+        (-18, 1.6, 12, 100, 1.0),
+    ]):
+        comp[f"band{i}"].update({
+            "attack-threshold": float(threshold), "release-threshold": float(threshold - 6),
+            "attack-time": float(attack), "release-time": float(release),
+            "ratio": ratio, "makeup": makeup,
+        })
+    return preset
+
+
+def output_files(cab, profile="natural"):
     ir = kernel(cab)
     check(hashlib.sha256(ir).hexdigest() == IRS_SHA, "卷积核与已验证版本不同，停止安装")
     raw = (ROOT / "upstream/integrations/audio/output/机械革命原厂-全能均衡.json").read_bytes()
@@ -58,14 +101,49 @@ def output_files(cab):
     preset["output"]["convolver#0"]["kernel-name"] = KERNEL
     flat = {"output": {"blocklist": [], "plugins_order": []}}
     files = {DATA / "irs" / f"{KERNEL}.irs": ir}
-    for name, settings in ((PRESET, preset), (FLAT, flat)):
+    for name, settings in ((PRESET, preset), (FLAT, flat),
+                           (PROFILES["natural"], tuned(preset)),
+                           (PROFILES["warm"], tuned(preset, warm=True))):
         files[DATA / "output" / f"{name}.json"] = json.dumps(settings, indent=2).encode()
     # EasyEffects initially reports the UCM sink with an empty route.
     for route in ("", "Speaker"):
         entry = {"device": SINK, "device-description": "Xingyao PTL Speaker",
-                 "device-profile": route, "preset-name": PRESET}
+                 "device-profile": route, "preset-name": PROFILES[profile]}
         files[DATA / "autoload/output" / f"{SINK}:{route}.json"] = json.dumps(entry).encode()
     return files
+
+
+def select(profile, cab):
+    """Also upgrade a previous two-preset install without resetting the EE database."""
+    manifest = BACKUP / "files.json"
+    check(manifest.is_file() and UNIT.exists(), "请先安装星耀扬声器校正")
+    owned = json.loads(manifest.read_text())
+    name = PROFILES[profile]
+    if cab or not (DATA / "output" / f"{name}.json").exists():
+        files = output_files(cab, profile)
+        check((DATA / "irs" / f"{KERNEL}.irs").read_bytes() == files[DATA / "irs" / f"{KERNEL}.irs"],
+              "当前使用的卷积核与驱动不一致")
+        for key in ("natural", "warm"):
+            path = DATA / "output" / f"{PROFILES[key]}.json"
+            check(not path.exists() or str(path) in owned, f"已有同名预设：{path}")
+        for key in ("natural", "warm"):
+            path = DATA / "output" / f"{PROFILES[key]}.json"
+            path.write_bytes(files[path])
+            if str(path) not in owned:
+                owned.append(str(path))
+        manifest.write_text(json.dumps(owned))
+    for route in ("", "Speaker"):
+        path = DATA / "autoload/output" / f"{SINK}:{route}.json"
+        entry = json.loads(path.read_text())
+        check(entry["device"] == SINK, "设备不匹配")
+        entry["preset-name"] = name
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(entry))
+        tmp.replace(path)
+    run("systemctl", "--user", "start", UNIT.name)
+    if sp.check_output(["pactl", "get-default-sink"], text=True).strip() == SINK:
+        run("easyeffects", "-l", name)
+    print("内置扬声器默认预设：", name)
 
 
 def install(cab):
@@ -133,11 +211,13 @@ def remove():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["install", "remove"])
+    parser.add_argument("action", choices=["install", "remove", *PROFILES])
     parser.add_argument("--cab", type=Path)
     args = parser.parse_args()
     check(os.getuid() != 0, "请以桌面用户运行")
     if args.action == "install":
         install(args.cab)
-    else:
+    elif args.action == "remove":
         remove()
+    else:
+        select(args.action, args.cab)
