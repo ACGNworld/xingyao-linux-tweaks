@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore saved Xingyao charge limit
+ConditionPathExists=/var/lib/xingyao/limit
+ConditionPathExists=/dev/port
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/xingyao-charge restore
+TimeoutStartSec=20
+
+[Install]
+WantedBy=multi-user.target

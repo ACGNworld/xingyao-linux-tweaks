@@ -1,0 +1,13 @@
+[Unit]
+Description=Xingyao PTL firmware profile request
+
+[Service]
+ExecStart=/usr/local/libexec/xingyao-mode
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=4
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

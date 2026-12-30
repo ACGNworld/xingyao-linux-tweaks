@@ -1,0 +1,12 @@
+[Unit]
+Description=Xingyao tray and Fn OSD
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+
+[Service]
+ExecStart=/usr/local/bin/xingyao-ctl tray
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

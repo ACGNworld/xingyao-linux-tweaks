@@ -1,0 +1,13 @@
+[Unit]
+Description=Xingyao PTL profile interface
+
+[Socket]
+ListenStream=/run/xingyao-mode.sock
+Accept=yes
+SocketUser=@UID@
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target
