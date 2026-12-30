@@ -100,6 +100,39 @@ PMC2 发送命令。普通 `status` 读取 EC 性能档位，限充信息只读�
 
 托盘与 CLI 均通过 `pkexec` 调用独立助手。端口超时或校验失败会中止；可能已有部分参数生效，需重新核对。
 
+## 内置扬声器校正（可选）
+
+P916F-PTL 的 Intel SOF + Realtek ALC256 使用子系统 ID `1D05C008`。本机 Windows
+驱动中 Nahimic `NH3ProductSettings.cab` 的 `1D05C008_InternalSpeakers.nsx` 左右声道
+FIR 与参考项目 `1D05E004` 的卷积核逐样本一致（48 kHz，2048 taps，双声道 float32）。
+使用 EasyEffects 8.3.3 的全能均衡输出预设，包含虚拟低音、高通、卷积、EQ、消齿音、
+多段压缩和限幅。保留 Intel UCM 路由，不安装 AMD 的麦克风规则，不修改全局 PipeWire 缓冲。
+
+独立安装，以普通桌面用户运行。请先退出 EasyEffects 并关闭其其他自启方式。
+脚本备份 `~/.config/easyeffects/db`，会设置输出自动处理、关闭输入自动处理，并为无匹配输出选择直通。
+已有其他输出自动加载规则时停止安装。需要以下参考项目中的预设；若本地已有该版本的 `upstream/` 可跳过克隆。
+
+```sh
+sudo pacman -S --needed easyeffects calf lsp-plugins-lv2 libpulse libarchive python kconfig procps-ng
+git clone https://github.com/dwdcth/mechrevo-xingyao14-linux-tweaks.git upstream
+git -C upstream checkout dd40f0f70a3074da05c37849c033e246f2f64df1
+python audio/speakers.py install
+```
+
+也可在上述安装命令中加 `--cab "/路径/NH3ProductSettings.cab"`，从本机 Windows
+`Windows/System32/DriverStore/FileRepository/avolutenh3ext.inf_*/` 中的驱动提取 FIR。
+两种来源均校验相同的 SHA-256。厂商卷积核和预设仅在本地使用，不随此仓库发布。
+
+```sh
+easyeffects -s                   # 内置扬声器：星耀 PTL - 全能均衡；其他输出：星耀 PTL - 直通
+easyeffects -b 3                 # 2 表示音效已启用
+easyeffects -b 1                 # 临时旁路，便于对比；-b 2 恢复
+systemctl --user status xingyao-speakers.service
+python audio/speakers.py remove  # 单独卸载音效、恢复安装前的设置
+```
+
+首次试听建议从小音量开始，应用及系统音量均不要超过 100%。主程序的卸载脚本不影响这个独立组件。
+
 ## 验证和参考
 
 `cargo test --locked` 使用模拟 EC；`python tests/tray.py` 在 KDE 下临时注册托盘并读取菜单，
