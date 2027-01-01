@@ -1,9 +1,38 @@
-# 星耀控制 · P916F-PTL
+# xingyao-ptl-ctl · 星耀控制
 
-面向机械革命星耀 14 Intel 版、CachyOS 和 KDE Plasma Wayland。`xingyao-ctl tray`
+面向机械革命星耀 14 Intel 版、CachyOS 和 KDE Plasma Wayland。`xingyao-ptl-ctl tray`
 在一个普通用户进程里提供托盘、Fn 提示和电源联动。右键打开设置。
 
-## 新机快速安装
+## Arch / CachyOS 软件包（仅主程序）
+
+适用于机械革命星耀 14 Intel 版 P916F-PTL、BIOS 1.00、KDE Plasma Wayland。
+与脚本版 `core` 二选一。迁移前运行 `./uninstall.sh core`；旧版本地包
+`xingyao-ctl` 请通过 pacman 移除。服务名、偏好和限充记录保持不变。
+
+在 AUR 收录后可用 `paru -S xingyao-ptl-ctl`。也可以从本仓库构建发布版：
+
+```sh
+cd packaging/arch
+makepkg -si
+```
+
+安装后，在 KDE 桌面终端以普通用户执行：
+
+```sh
+xingyao-ptl-ctl setup
+xingyao-ptl-ctl status
+```
+
+`setup` 会检查硬件和会话，通过 sudo 将档位接口授权给当前用户，启动档位接口和托盘，
+启用开机恢复限充。每台机器仅配置一个桌面用户。托盘启动会应用当前供电方案。
+音频和指纹组件仍可用脚本单独安装。卸载前如需解除限充，先执行 `xingyao-ptl-ctl charge off`。
+
+```sh
+xingyao-ptl-ctl setup --remove
+sudo pacman -Rns xingyao-ptl-ctl
+```
+
+## 新机快速安装（脚本版）
 
 适用于 **星耀 14 Intel 版 P916F-PTL，CachyOS + KDE Plasma Wayland**。先完成系统更新并重启，
 在 KDE 桌面终端中以普通用户运行。安装音频组件前请拔下耳机、停止播放和录音、退出 EasyEffects。
@@ -47,7 +76,7 @@ git pull --ff-only                        # 获取仓库更新
 也可以在菜单选择 **3 更新、4 检查、5 卸载**。命令行安装、更新和卸载都支持 `--dry-run`。
 `-y` 只跳过安装器自身的确认。卸载会停用相关服务、移除程序和音频配置、还原能安全识别的锁屏文件；
 保留系统依赖、托盘偏好、限充记录、锁屏备份和当前硬件状态。如需解除限充，卸载前先执行
-`xingyao-ctl charge off`。系统服务及锁屏修改影响整台电脑，用户服务仅处理当前用户。
+`xingyao-ptl-ctl charge off`。系统服务及锁屏修改影响整台电脑，用户服务仅处理当前用户。
 
 ## 手动构建与运行
 
@@ -57,9 +86,9 @@ git pull --ff-only                        # 获取仓库更新
 
 ```sh
 cargo build --locked --release
-./target/release/xingyao-ctl status
-./target/release/xingyao-ctl monitor   # 打印新发生的厂商按键码，Ctrl+C 结束
-./target/release/xingyao-ctl tray      # 会自动应用当前供电方案
+./target/release/xingyao-ptl-ctl status
+./target/release/xingyao-ptl-ctl monitor   # 打印新发生的厂商按键码，Ctrl+C 结束
+./target/release/xingyao-ptl-ctl tray      # 会自动应用当前供电方案
 ```
 
 默认在启动、插拔电源稳定约 2 秒后切换：插电 120 Hz + 性能，电池 60 Hz + 节能。
@@ -68,43 +97,27 @@ cargo build --locked --release
 只改变启用中的 eDP 内屏，保留分辨率；默认同步系统与厂商性能模式。
 托盘退出会停止自动切换、OSD 和联动，不回滚已应用状态。
 
-只安装主程序可运行 `./install.sh install core`。安装写入 `/usr/local/bin/xingyao-ctl`、
+只安装主程序可运行 `./install.sh install core`。安装写入 `/usr/local/bin/xingyao-ptl-ctl`、
 `/usr/local/libexec/xingyao-{charge,mode}`、用户级 `xingyao.service` 和系统级限充与性能服务。
 安装前先退出手动运行的托盘。
-
-### Arch 本地打包（与脚本安装二选一）
-
-完整检出项目后在 `packaging/arch` 内运行 `makepkg -s`，需要 Cargo 或已在 PATH 中的 rustup
-（使用用户级 rustup 且已满足运行依赖时，可用 `makepkg -d`）。不要在项目根目录运行 makepkg。
-此包仅包含 `core`。如果从脚本版迁移，先运行 `./uninstall.sh core`；用 `pacman -U` 安装生成的包后，指定允许访问档位接口的桌面用户：
-
-```sh
-sudo mkdir -p /etc/systemd/system/xingyao-mode.socket.d
-printf '[Socket]\nSocketUser=%s\n' "$(id -u)" | sudo tee /etc/systemd/system/xingyao-mode.socket.d/user.conf
-sudo systemctl daemon-reload
-sudo systemctl enable --now xingyao-mode.socket
-sudo systemctl enable xingyao-charge.service
-systemctl --user daemon-reload
-systemctl --user enable --now xingyao.service
-```
 
 ## 命令
 
 ```sh
-xingyao-ctl config                  # 查看有效配置，首次修改后生成 ~/.config/xingyao/config.toml
-xingyao-ctl config auto off         # on 恢复自动切换
-xingyao-ctl config delay 2          # 0 / 1 / 2 / 3 / 5 / 10 秒
-xingyao-ctl config ac 120 balanced
-xingyao-ctl config battery 60 power-saver
-xingyao-ctl config osd off
-xingyao-ctl config sync off         # 关闭双向联动，on 恢复
-xingyao-ctl profile get
-xingyao-ctl profile ec              # 从固件回读当前档位
-xingyao-ctl profile set performance
-xingyao-ctl refresh get
-xingyao-ctl refresh set 60
-xingyao-ctl refresh toggle
-xingyao-ctl service status
+xingyao-ptl-ctl config                  # 查看有效配置，首次修改后生成 ~/.config/xingyao/config.toml
+xingyao-ptl-ctl config auto off         # on 恢复自动切换
+xingyao-ptl-ctl config delay 2          # 0 / 1 / 2 / 3 / 5 / 10 秒
+xingyao-ptl-ctl config ac 120 balanced
+xingyao-ptl-ctl config battery 60 power-saver
+xingyao-ptl-ctl config osd off
+xingyao-ptl-ctl config sync off         # 关闭双向联动，on 恢复
+xingyao-ptl-ctl profile get
+xingyao-ptl-ctl profile ec              # 从固件回读当前档位
+xingyao-ptl-ctl profile set performance
+xingyao-ptl-ctl refresh get
+xingyao-ptl-ctl refresh set 60
+xingyao-ptl-ctl refresh toggle
+xingyao-ptl-ctl service status
 journalctl --user -u xingyao.service
 ```
 
@@ -131,13 +144,13 @@ Fn 键通过 Huawei WMI 设备对应的内核日志识别。键盘灯、触控�
 ## 充电
 
 仅适用 `MECHREVO` 的 `XINGYAO Series-P916F-PTL`。Linux 实机已验证设置、关闭、恢复和回读。
-先在安装后执行 `xingyao-ctl charge status`，核对与 Windows 是否一致。即使查询也需要向
+先在安装后执行 `xingyao-ptl-ctl charge status`，核对与 Windows 是否一致。即使查询也需要向
 PMC2 发送命令。普通 `status` 读取 EC 性能档位，限充信息只读本次启动的 `/run/xingyao-charge` 缓存；
 打开菜单不轮询 PMC2。如需刷新请选择“查询当前上限”。不要同时运行其他 EC 控制工具。
 
-- `xingyao-ctl charge set 80`：支持 60、70、80、85、90、95，T2 固定为 100。
-- `xingyao-ctl charge off`：关闭限充。
-- `xingyao-ctl charge restore`：按 `/var/lib/xingyao/limit` 恢复。仅在设置或关闭并校验成功后保存，开机存在记录才恢复。双系统下可能覆盖后来在 Windows 修改的值。
+- `xingyao-ptl-ctl charge set 80`：支持 60、70、80、85、90、95，T2 固定为 100。
+- `xingyao-ptl-ctl charge off`：关闭限充。
+- `xingyao-ptl-ctl charge restore`：按 `/var/lib/xingyao/limit` 恢复。仅在设置或关闭并校验成功后保存，开机存在记录才恢复。双系统下可能覆盖后来在 Windows 修改的值。
 
 托盘与 CLI 均通过 `pkexec` 调用独立助手。端口超时或校验失败会中止；可能已有部分参数生效，需重新核对。
 
@@ -213,3 +226,8 @@ sudo /usr/bin/python -I fingerprint/lockscreen.py remove  # 需要还原时执�
 
 - [Linux P916F-STX 参考项目](https://github.com/dwdcth/mechrevo-xingyao14-linux-tweaks/tree/dd40f0f)：事件表与 PMC2 协议。
 - [Windows 参考项目](https://github.com/ACGNworld/xingyao-power-switcher/tree/f497f09)：默认方案、限充预设、关闭及回读步骤。
+
+## 许可证
+
+本项目的原创源码采用 [Mozilla Public License 2.0](LICENSE)（`MPL-2.0`）。
+第三方依赖及外部参考项目保留各自的许可证。

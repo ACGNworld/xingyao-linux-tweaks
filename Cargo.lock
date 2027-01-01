@@ -774,7 +774,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "xingyao-ctl"
+name = "xingyao-ptl-ctl"
 version = "0.1.0"
 dependencies = [
  "anyhow",

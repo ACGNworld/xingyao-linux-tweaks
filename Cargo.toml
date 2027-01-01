@@ -1,8 +1,11 @@
 [package]
-name = "xingyao-ctl"
+name = "xingyao-ptl-ctl"
 version = "0.1.0"
 edition = "2024"
-default-run = "xingyao-ctl"
+license = "MPL-2.0"
+description = "MECHREVO Xingyao P916F-PTL tray, hotkey OSD and power management for KDE Plasma"
+repository = "https://github.com/ACGNworld/xingyao-linux-tweaks"
+default-run = "xingyao-ptl-ctl"
 
 [dependencies]
 anyhow = "1"

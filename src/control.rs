@@ -276,7 +276,8 @@ pub fn charge(args: &[&str]) -> Result<String> {
     ensure!(std::path::Path::new(helper).is_file(), "请先安装限充助手");
     run("pkexec", &[&[helper][..], args].concat())
 }
-const HELP: &str = "xingyao-ctl status | tray | monitor | service status
+const HELP: &str = "xingyao-ptl-ctl status | tray | monitor | service status
+  setup [--remove] (Arch package only)
   profile get | profile ec | profile set power-saver|balanced|performance
   refresh get | refresh set 60|120 | refresh toggle
   config | config auto|sync|osd on|off
@@ -288,6 +289,16 @@ pub fn cli(a: Vec<String>) -> Result<()> {
     let args: Vec<_> = a.iter().map(String::as_str).collect();
     match args.as_slice() {
         [] | ["--help" | "help" | "-h"] => println!("{HELP}"),
+        ["setup"] | ["setup", "--remove"] => {
+            ensure!(
+                std::env::current_exe()? == std::path::Path::new("/usr/bin/xingyao-ptl-ctl"),
+                "setup 仅用于 Arch 包，源码安装请使用 ./install.sh"
+            );
+            let status = Command::new("/usr/lib/xingyao/setup")
+                .args(&args[1..])
+                .status()?;
+            ensure!(status.success(), "服务配置未完成");
+        }
         ["tray"] => return crate::tray::start(),
         ["monitor"] => return crate::tray::monitor(),
         ["service", "status"] => println!(

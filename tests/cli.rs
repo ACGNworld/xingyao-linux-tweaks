@@ -5,7 +5,7 @@ fn config_roundtrip() {
     let dir = std::env::temp_dir().join(format!("xingyao-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let call = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_xingyao-ctl"))
+        Command::new(env!("CARGO_BIN_EXE_xingyao-ptl-ctl"))
             .env("XDG_CONFIG_HOME", &dir)
             .args(args)
             .output()

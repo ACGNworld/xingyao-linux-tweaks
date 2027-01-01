@@ -1,11 +1,14 @@
 # Local checkout build; run makepkg from packaging/arch.
-pkgname=xingyao-ctl
+pkgname=xingyao-ptl-ctl
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="MECHREVO P916F-PTL tray, hotkey OSD and power management for KDE"
 arch=(x86_64)
+url="https://github.com/ACGNworld/xingyao-linux-tweaks"
+license=('MPL-2.0')
+conflicts=('xingyao-ctl')
 depends=(glibc libgcc systemd libkscreen qt6-tools power-profiles-daemon
-         polkit util-linux libnotify wireplumber plasma-workspace powerdevil)
+         polkit util-linux libnotify wireplumber plasma-workspace powerdevil bash sudo)
 makedepends=(cargo)
 options=(!debug !lto)
 
@@ -21,8 +24,10 @@ check() {
 
 package() {
     cd "$startdir/../.."
-    install -Dm755 target/release/xingyao-ctl "$pkgdir/usr/bin/xingyao-ctl"
+    install -Dm755 target/release/xingyao-ptl-ctl "$pkgdir/usr/bin/xingyao-ptl-ctl"
     install -Dm755 -t "$pkgdir/usr/lib/xingyao" target/release/xingyao-{mode,charge}
+    install -Dm755 packaging/arch/setup "$pkgdir/usr/lib/xingyao/setup"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 systemd/xingyao.service "$pkgdir/usr/lib/systemd/user/xingyao.service"
     install -Dm644 -t "$pkgdir/usr/lib/systemd/system" systemd/xingyao-{charge.service,mode@.service,mode.socket}
     sed -i -e 's|/usr/local/bin/|/usr/bin/|g' -e 's|/usr/local/libexec/|/usr/lib/xingyao/|g' \

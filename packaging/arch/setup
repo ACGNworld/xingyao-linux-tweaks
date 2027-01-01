@@ -1,0 +1,43 @@
+#!/usr/bin/bash
+set -euo pipefail
+export PATH=/usr/bin
+
+fail() { echo "$*" >&2; exit 1; }
+(( UID != 0 )) || fail '请以普通桌面用户运行'
+dir=/etc/systemd/system/xingyao-mode.socket.d
+file=$dir/user.conf
+config=$(printf '[Socket]\nSocketUser=%s' "$UID")
+if [[ -e $file || -L $file ]]; then
+    [[ -f $file && ! -L $file && $(<"$file") == "$config" ]] ||
+        fail "已有其他用户或自定义配置，请先检查 $file"
+fi
+for unit in xingyao-mode.socket xingyao-mode@.service xingyao-charge.service; do
+    [[ ! -e /etc/systemd/system/$unit ]] || fail '请先运行 ./uninstall.sh core 移除脚本版'
+done
+[[ ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/xingyao.service ]] ||
+    fail '请先移除用户目录中的 xingyao.service'
+
+if [[ $# == 1 && $1 == --remove ]]; then
+    systemctl --user disable --now xingyao.service
+    sudo systemctl disable --now xingyao-mode.socket xingyao-charge.service
+    sudo rm -f "$file"
+    sudo systemctl daemon-reload
+    exit 0
+fi
+(( $# == 0 )) || fail '用法：xingyao-ptl-ctl setup [--remove]'
+dmi=/sys/class/dmi/id
+[[ $(<"$dmi/board_vendor") == MECHREVO && $(<"$dmi/board_name") == 'XINGYAO Series-P916F-PTL' &&
+   $(<"$dmi/bios_version") == 1.00 ]] || fail '仅支持 MECHREVO P916F-PTL BIOS 1.00'
+[[ :${XDG_CURRENT_DESKTOP:-}: == *:KDE:* && ${XDG_SESSION_TYPE:-} == wayland ]] ||
+    fail '请在 KDE Wayland 桌面终端中运行'
+systemctl --user daemon-reload
+if [[ ! -e $file ]]; then
+    sudo install -d -m755 "$dir"
+    printf '%s\n' "$config" | sudo tee "$file" >/dev/null
+fi
+sudo systemctl daemon-reload
+sudo systemctl enable xingyao-mode.socket xingyao-charge.service
+sudo systemctl restart xingyao-mode.socket
+systemctl --user enable xingyao.service
+systemctl --user restart xingyao.service
+echo '星耀控制已启用，可运行 xingyao-ptl-ctl status 查看状态。'

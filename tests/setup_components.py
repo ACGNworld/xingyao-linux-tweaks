@@ -133,6 +133,14 @@ class Components(unittest.TestCase):
         self.assertEqual(self.invoke("remove", "-y"), 0)
         self.assertFalse(self.calls)
 
+    def test_rename_legacy_command(self):
+        legacy = app.CTL.with_name("xingyao-ctl")
+        legacy.parent.mkdir()
+        legacy.touch()
+        self.assertEqual(self.invoke("update", "-y"), 0)
+        self.assertTrue(app.CTL.exists())
+        self.assertFalse(legacy.exists())
+
     def test_read_only_and_cancel(self):
         for flags in (["status"], ["--dry-run"], ["update"], ["install", "all", "--dry-run"]):
             self.assertEqual(self.invoke(*flags), 0)
@@ -141,7 +149,7 @@ class Components(unittest.TestCase):
         self.assertFalse(self.calls)
 
     def test_package_conflict(self):
-        with patch.object(app, "query", return_value="xingyao-ctl 0.1"):
+        with patch.object(app, "query", return_value="xingyao-ptl-ctl 0.1"):
             self.assertEqual(self.invoke("install", "core", "-y"), 1)
         self.assertFalse(self.calls)
 

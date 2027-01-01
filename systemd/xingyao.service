@@ -4,7 +4,7 @@ PartOf=graphical-session.target
 After=plasma-plasmashell.service
 
 [Service]
-ExecStart=/usr/local/bin/xingyao-ctl tray
+ExecStart=/usr/local/bin/xingyao-ptl-ctl tray
 Restart=on-failure
 RestartSec=5
 

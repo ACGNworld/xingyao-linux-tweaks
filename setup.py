@@ -12,7 +12,7 @@ HOME = Path.home()
 USER = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "systemd/user"
 SYSTEM = Path("/etc/systemd/system")
 LIB = Path("/usr/local/libexec")
-CTL = Path("/usr/local/bin/xingyao-ctl")
+CTL = Path("/usr/local/bin/xingyao-ptl-ctl")
 AUTO = HOME / ".local/libexec/xingyao-auto-output.py"
 EQ = HOME / ".local/share/xingyao-audio/sof-ucm2"
 DROP = USER / "wireplumber.service.d/xingyao-curve.conf"
@@ -74,6 +74,10 @@ def machine():
     )
 
 
+def packaged_core():
+    return any(query("pacman", "-Q", pkg) for pkg in ("xingyao-ptl-ctl", "xingyao-ctl"))
+
+
 def incompatible(name, hw):
     if hw["board"] != "XINGYAO Series-P916F-PTL" or hw["vendor"] != "MECHREVO":
         return "仅支持 MECHREVO P916F-PTL"
@@ -84,7 +88,7 @@ def incompatible(name, hw):
     if name == "core":
         if hw["bios"] != "1.00":
             return "性能助手仅验证了 BIOS 1.00"
-        if query("pacman", "-Q", "xingyao-ctl"):
+        if packaged_core():
             return "已使用 Arch 包安装，不能与脚本版混用"
     if name in ("headphones", "speakers"):
         if not hw["codec"] or not hw["sof"]:
@@ -103,7 +107,7 @@ def files(name):
     # Single inventory for detection, installation and removal, including older script installs.
     if name == "core":
         return [
-            ("target/release/xingyao-ctl", CTL),
+            ("target/release/xingyao-ptl-ctl", CTL),
             ("target/release/xingyao-charge", LIB / "xingyao-charge"),
             ("target/release/xingyao-mode", LIB / "xingyao-mode"),
             ("systemd/xingyao-mode@.service", SYSTEM / "xingyao-mode@.service"),
@@ -122,6 +126,8 @@ def files(name):
 
 
 def installed(name, hw):
+    if name == "core" and CTL.with_name("xingyao-ctl").is_file():
+        return True
     if name == "fingerprint":
         return hw["lock"] in ("已启用", "旧版")
     if name == "speakers":
@@ -218,6 +224,9 @@ def deploy(name, remove):
             run(*prefix, "install", "-Dm" + mode, src, dst)
     run(*system, "daemon-reload")
     run(*user, "daemon-reload")
+    legacy = CTL.with_name("xingyao-ctl")
+    if name == "core" and legacy.is_file() and not legacy.is_symlink():
+        run("sudo", "rm", "-f", legacy)
     if remove:
         return
     if name == "headphones":
@@ -314,7 +323,7 @@ def main():
         if name not in requested or (action != "install" and not installed(name, hw)):
             continue
         reason = "" if remove else incompatible(name, hw)
-        if remove and name == "core" and query("pacman", "-Q", "xingyao-ctl"):
+        if remove and name == "core" and packaged_core():
             reason = "检测到 Arch 包版主程序，请先检查安装来源，避免停用包管理的服务"
         if reason:
             print(f"跳过 {name}：{reason}")

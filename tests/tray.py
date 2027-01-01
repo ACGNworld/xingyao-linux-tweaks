@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cfg = pathlib.Path(tmp) / "xingyao"
     cfg.mkdir()
     (cfg / "config.toml").write_text("auto=false\nsync=false\nosd=false\n")
-    tray = sp.Popen(["target/release/xingyao-ctl", "tray"],
+    tray = sp.Popen(["target/release/xingyao-ptl-ctl", "tray"],
                     env=dict(os.environ, XDG_CONFIG_HOME=tmp))
     try:
         time.sleep(1)
