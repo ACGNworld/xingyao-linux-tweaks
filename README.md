@@ -3,7 +3,53 @@
 面向机械革命星耀 14 Intel 版、CachyOS 和 KDE Plasma Wayland。`xingyao-ctl tray`
 在一个普通用户进程里提供托盘、Fn 提示和电源联动。右键打开设置。
 
-## 构建与运行
+## 新机快速安装
+
+适用于 **星耀 14 Intel 版 P916F-PTL，CachyOS + KDE Plasma Wayland**。先完成系统更新并重启，
+在 KDE 桌面终端中以普通用户运行。安装音频组件前请拔下耳机、停止播放和录音、退出 EasyEffects。
+
+```sh
+sudo pacman -S --needed git
+git clone https://github.com/ACGNworld/xingyao-linux-tweaks.git
+cd xingyao-linux-tweaks
+./install.sh
+```
+
+选择 **1 推荐安装**，核对组件和依赖后输入 `y`。缺少 Python 时启动脚本先调用 pacman；
+后续按所选组件补装缺少的包，首次 Rust 构建需要联网。安装过程中可能提示输入 sudo 密码或确认安装包。
+不用手动运行下方的构建、打包和各组件安装命令。
+
+| 编号 | 组件 | 推荐安装 | 条件 |
+| --- | --- | --- | --- |
+| 1 | `core` 托盘、Fn 提示、电源与刷新率、性能联动、限充 | 是 | BIOS 1.00，不能与 Arch 包版主程序混装 |
+| 2 | `headphones` 耳机检测、插入切换和拔出恢复 | 是 | Realtek ALC256 `1d05:c008`，SOF |
+| 3 | `speakers` 内置扬声器 EQ 与动态处理 | 是 | 同上，SOF IPC4；安装时临时选择内置扬声器 |
+| 4 | `fingerprint` 锁屏立即监听指纹 | 否 | FocalTech `2808:1579`、已录入指纹、已核对的锁屏文件 |
+
+选择 **2 自定义安装** 可输入多个编号（例如 `1 2`）。主程序功能共用托盘，安装后右键配置。
+指纹补丁会修改所有用户的 KDE 锁屏界面，请先在 KDE 中录入并验证指纹，详见下方指纹说明。
+如缺少 SOF 固件，按提示安装并重启后重新运行安装器。跳过或失败的组件会单独列出，
+已成功的组件继续保留。再次运行安装命令可修复缺失的文件或服务。
+
+### 更新、检查和卸载
+
+```sh
+./install.sh --dry-run                    # 预览推荐安装，不修改系统
+./install.sh status                       # 查看硬件、组件、服务和当前输出
+./install.sh install headphones speakers  # 仅安装或更新指定组件
+./install.sh install fingerprint          # 单独安装锁屏补丁
+git pull --ff-only                        # 获取仓库更新
+./install.sh update                       # 用当前代码更新已检测到的组件
+./uninstall.sh headphones                 # 只移除耳机自动切换
+./uninstall.sh                            # 确认后移除检测到的所有脚本版组件
+```
+
+也可以在菜单选择 **3 更新、4 检查、5 卸载**。命令行安装、更新和卸载都支持 `--dry-run`。
+`-y` 只跳过安装器自身的确认。卸载会停用相关服务、移除程序和音频配置、还原能安全识别的锁屏文件；
+保留系统依赖、托盘偏好、限充记录、锁屏备份和当前硬件状态。如需解除限充，卸载前先执行
+`xingyao-ctl charge off`。系统服务及锁屏修改影响整台电脑，用户服务仅处理当前用户。
+
+## 手动构建与运行
 
 需要 Rust stable、KDE 的 `kscreen-doctor`、`qdbus6`、`powerprofilesctl`、
 `journalctl`（当前用户须能读取内核日志）、`wpctl`、`rfkill`、`setpriv`、`notify-send`。
@@ -22,20 +68,15 @@ cargo build --locked --release
 只改变启用中的 eDP 内屏，保留分辨率；默认同步系统与厂商性能模式。
 托盘退出会停止自动切换、OSD 和联动，不回滚已应用状态。
 
-```sh
-./install.sh     # 普通用户运行；安装后立即启动托盘并启用登录自启
-./uninstall.sh   # 保留配置、限充记录和硬件状态
-```
-
-安装写入 `/usr/local/bin/xingyao-ctl`、`/usr/local/libexec/xingyao-charge`、
-用户级 `xingyao.service` 和系统级 `xingyao-charge.service`。安装前先退出手动运行的托盘。
-卸载前如需解除限充，请先执行 `xingyao-ctl charge off`。
+只安装主程序可运行 `./install.sh install core`。安装写入 `/usr/local/bin/xingyao-ctl`、
+`/usr/local/libexec/xingyao-{charge,mode}`、用户级 `xingyao.service` 和系统级限充与性能服务。
+安装前先退出手动运行的托盘。
 
 ### Arch 本地打包（与脚本安装二选一）
 
 完整检出项目后在 `packaging/arch` 内运行 `makepkg -s`，需要 Cargo 或已在 PATH 中的 rustup
 （使用用户级 rustup 且已满足运行依赖时，可用 `makepkg -d`）。不要在项目根目录运行 makepkg。
-如果从脚本版迁移，先运行 `./uninstall.sh`；用 `pacman -U` 安装生成的包后，指定允许访问档位接口的桌面用户：
+此包仅包含 `core`。如果从脚本版迁移，先运行 `./uninstall.sh core`；用 `pacman -U` 安装生成的包后，指定允许访问档位接口的桌面用户：
 
 ```sh
 sudo mkdir -p /etc/systemd/system/xingyao-mode.socket.d
@@ -119,7 +160,7 @@ python audio/speakers.py remove    # 恢复系统 UCM
 
 配置位于 `~/.local/share/xingyao-audio/sof-ucm2/`，由用户级
 `wireplumber.service.d/xingyao-curve.conf` 指定。每次更新 `alsa-ucm-conf` 后建议重新运行
-`install` 以刷新路由定义。扬声器组件独立安装，主程序的卸载脚本不处理它。
+`./install.sh install speakers` 以刷新路由定义。单独卸载用 `./uninstall.sh speakers`。
 
 ## 3.5 mm 耳机自动切换（P916F-PTL，独立可选）
 
@@ -129,7 +170,7 @@ python audio/speakers.py remove    # 恢复系统 UCM
 确认插拔，切换 SOF HiFi 配置，拔出后恢复之前的默认输出。已实测内置扬声器和 HDMI1。
 
 依赖 `python`、`alsa-utils`、`libpulse`、`pipewire-pulse` 和 `wireplumber`。
-此功能独立于扬声器 EQ，主程序的安装和卸载脚本不处理它。
+此功能独立于扬声器 EQ，可用 `./install.sh install headphones` 和 `./uninstall.sh headphones` 单独管理。
 
 **从旧版升级**：仅当曾启用旧版手动模式、尚未恢复插孔检测时，先拔下耳机，
 切回内置扬声器并停止播放和录音。用旧版提交中的脚本恢复检测并清理快捷入口，保留 EQ：
@@ -141,34 +182,8 @@ python "$legacy/audio/speakers.py" install --no-manual-headphones
 bash "$legacy/audio/shortcuts.sh" remove
 ```
 
-**安装或更新**：停止播放后在仓库根目录运行。系统服务启动成功后再安装用户服务：
-
-```sh
-sudo install -Dm644 audio/jack_detect.py /usr/local/libexec/xingyao-jack-detect.py
-sudo install -Dm644 systemd/xingyao-jack-detect.service /etc/systemd/system/xingyao-jack-detect.service
-sudo systemctl daemon-reload
-sudo systemctl start xingyao-jack-detect.service
-sudo systemctl enable xingyao-jack-detect.service
-install -Dm644 audio/auto_output.py ~/.local/libexec/xingyao-auto-output.py
-install -Dm644 systemd/xingyao-auto-output.service ~/.config/systemd/user/xingyao-auto-output.service
-systemctl --user daemon-reload
-systemctl --user enable xingyao-auto-output.service
-systemctl --user restart xingyao-auto-output.service
-```
-
 用 `journalctl -b -u xingyao-jack-detect` 查看寄存器回读，用
-`journalctl --user -b -u xingyao-auto-output` 查看切换记录。以下命令移除两个服务，
-不向声卡写回复位位，也不影响扬声器 EQ：
-
-```sh
-systemctl --user disable --now xingyao-auto-output.service
-rm -f ~/.config/systemd/user/xingyao-auto-output.service ~/.local/libexec/xingyao-auto-output.py
-rm -f ~/.local/state/xingyao-audio/previous-sink
-systemctl --user daemon-reload
-sudo systemctl disable --now xingyao-jack-detect.service
-sudo rm -f /etc/systemd/system/xingyao-jack-detect.service /usr/local/libexec/xingyao-jack-detect.py
-sudo systemctl daemon-reload
-```
+`journalctl --user -b -u xingyao-auto-output` 查看切换记录。卸载不会向声卡写回复位位。
 
 ## KDE 锁屏直接使用指纹（可选）
 
@@ -191,7 +206,9 @@ sudo /usr/bin/python -I fingerprint/lockscreen.py remove  # 需要还原时执�
 
 ## 验证和参考
 
-`cargo test --locked` 使用模拟 EC；`python tests/tray.py` 在 KDE 下临时注册托盘并读取菜单，
+`python tests/setup_components.py` 在临时目录模拟安装、更新和卸载，`python tests/headphones.py`
+和 `python tests/speakers.py` 离线测试音频组件。`cargo test --locked` 使用模拟 EC；
+`python tests/tray.py` 在 KDE 下临时注册托盘并读取菜单，
 不启用自动切换和 Fn 联动。测试前退出正在运行的本程序。
 
 - [Linux P916F-STX 参考项目](https://github.com/dwdcth/mechrevo-xingyao14-linux-tweaks/tree/dd40f0f)：事件表与 PMC2 协议。
