@@ -121,6 +121,30 @@ python audio/speakers.py remove    # 恢复系统 UCM
 `wireplumber.service.d/xingyao-curve.conf` 指定。每次更新 `alsa-ucm-conf` 后建议重新运行
 `install` 以刷新路由定义。扬声器组件独立安装，主程序的卸载脚本不处理它。
 
+### 3.5 mm 耳机手动切换（可选）
+
+仅用于 P916F-PTL 上耳机能出声、插入后 `amixer -c sofhdadsp cget "iface=CARD,name='Headphone Jack'"`
+仍显示 `off` 的情况。此选项在上述扬声器校正的基础上忽略耳机插孔检测，保留麦克风检测。
+**插拔不会自动切换输出**。请先选中内置扬声器并停止播放和录音，再运行：
+
+```sh
+python audio/speakers.py install --manual-headphones
+bash audio/shortcuts.sh install
+~/.local/bin/xy-audio hp       # 有线耳机
+~/.local/bin/xy-audio hdmi     # 显示器 HDMI1
+~/.local/bin/xy-audio speaker  # 内置扬声器
+```
+
+也可在 KDE 中按 `Alt + Space` 搜索“切换到”。再次执行 `install` 会沿用已有的耳机设置。
+要恢复插孔检测并保留扬声器校正，切回内置扬声器后执行：
+
+```sh
+python audio/speakers.py install --no-manual-headphones
+bash audio/shortcuts.sh remove
+```
+
+如需同时移除扬声器校正，将第一条替换为 `python audio/speakers.py remove`。
+
 ## KDE 锁屏直接使用指纹（可选）
 
 本机 FocalTech FT93xx ESS（`2808:1579`）由 `libfprint` 的 `focaltech_moc` 支持。
