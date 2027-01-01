@@ -1,0 +1,5 @@
+post_install() {
+    echo 'MECHREVO P916F-PTL BIOS 1.00 only. Run as your KDE Wayland user:'
+    echo '  xingyao-ptl-ctl setup'
+    echo 'Before uninstalling, run: xingyao-ptl-ctl setup --remove'
+}

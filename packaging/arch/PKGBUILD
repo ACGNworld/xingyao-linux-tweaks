@@ -1,4 +1,4 @@
-# Local checkout build; run makepkg from packaging/arch.
+# Maintainer: ACGNworld (https://github.com/ACGNworld)
 pkgname=xingyao-ptl-ctl
 pkgver=0.1.0
 pkgrel=1
@@ -11,19 +11,28 @@ depends=(glibc libgcc systemd libkscreen qt6-tools power-profiles-daemon
          polkit util-linux libnotify wireplumber plasma-workspace powerdevil bash sudo)
 makedepends=(cargo)
 options=(!debug !lto)
+install=$pkgname.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('1f367828deb78e523ec3ab5e3f6a6a86a5677c7f0c3351558580c36f5f768238')
+
+prepare() {
+    cd "xingyao-linux-tweaks-$pkgver"
+    cargo fetch --locked --target x86_64-unknown-linux-gnu
+}
 
 build() {
-    cd "$startdir/../.."
-    cargo build --locked --release
+    cd "xingyao-linux-tweaks-$pkgver"
+    cargo build --frozen --release --target-dir target
 }
 
 check() {
-    cd "$startdir/../.."
-    cargo test --locked
+    cd "xingyao-linux-tweaks-$pkgver"
+    cargo test --frozen --release --target-dir target
+    bash -n packaging/arch/setup
 }
 
 package() {
-    cd "$startdir/../.."
+    cd "xingyao-linux-tweaks-$pkgver"
     install -Dm755 target/release/xingyao-ptl-ctl "$pkgdir/usr/bin/xingyao-ptl-ctl"
     install -Dm755 -t "$pkgdir/usr/lib/xingyao" target/release/xingyao-{mode,charge}
     install -Dm755 packaging/arch/setup "$pkgdir/usr/lib/xingyao/setup"
