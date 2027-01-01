@@ -32,13 +32,18 @@ CPU 0 的 `scaling_cur_freq` 和 coretemp Package 温度每 250 ms 采样一次�
 
 ## 内置扬声器
 
-Windows `Driver/Package/17.Nahimic` 与 DriverStore 的 `NH3ProductSettings.cab` SHA-256 一致。
-`Devices/1D05C008_InternalSpeakers.nsx` 指定 250 Hz 低频增强中心，500–4000 Hz 人声带，
-并启用设备级动态控制和主限幅。`AudioProfiles/Music.nsx` 关闭场景压缩、立体声扩展和环绕；
-设备级保护仍独立存在。Linux 的两套新预设参考这些设置，不等同于 Windows 专有 APO。
-全能均衡预设在 900–4500 Hz 使用 -32 dB 阈值、3:1 压缩和 +8 dB 补偿。
-自然和温暖版改为 -18 dB、1.5:1、+1.5 dB，并去掉多段压缩器的 +4.5 dB 总增益。
+实机为 P916F-PTL、Intel Panther Lake、ALC256，PCI 子系统 `1d05:c008`，
+声卡 `sofhdadsp`，拓扑 `sof-hda-generic-2ch.tplg`。本机 `alsa-ucm-conf 1.2.16.1`
+在 `HiFi-sof.conf` 中对空的 `spkvol` 和 `hpvol` 执行初始化，导致存在音量控件时跳过。
+修复前从声卡回读到 IIR、FIR、DRC 全部直通，DRC 开关关闭。
+脚本按 [ALSA 上游配置](https://github.com/alsa-project/alsa-ucm-conf/blob/master/ucm2/Intel/sof-hda-dsp/HiFi-sof.conf)
+修正两处判断；已修复的系统版本保留原判断。耳机使用系统直通参数，关闭扬声器 DRC。
 
-数字链路对比：48 kHz 双声道同相白噪声，同一秒样本分别乘 0.03、0.30，输入相差 20 dB；
-从临时虚拟输出的 monitor 读取稳态 0.5 秒 RMS。全能均衡、自然、温暖的两段输出分别相差
-13.84、17.15、17.88 dB。数值只反映该信号下的压缩程度，不代表扬声器实测频响或声压。
+`audio/sof_eq.py` 按 [SOF IIR 数据格式](https://github.com/thesofproject/sof/blob/main/src/include/user/eq.h)
+生成 324 字节的双声道共用响应。八个串联二阶滤波器包含 150 Hz 高通，保留 500–800 Hz
+相对厚度并衰减 2–5 kHz 的突出频段。生成时检查量化后的极点和各级频响余量。
+扬声器使用 `eq_fir/pass.bin` 和 `drc/speaker_default.bin`，不叠加软件卷积或多段压缩。
+这套均衡参考机内麦克风相对测量，无法代替校准麦克风测得的绝对频响，也未复刻厂商专有算法。
+
+核验时，`check` 逐字节比对声卡 `Post Mixer Analog Playback` 的三个 TLV 和 DRC 开关。
+插入耳机后模拟通道可能已切换，请拔下耳机再检查。离线回归测试：`python tests/speakers.py`。

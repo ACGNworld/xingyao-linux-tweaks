@@ -1,4 +1,5 @@
 /target/
+__pycache__/
 /upstream/
 /upstream-power-switcher/
 /packaging/arch/src/

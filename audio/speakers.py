@@ -1,223 +1,240 @@
-#!/usr/bin/env python3
-"""Install PTL speaker tuning locally. Do not redistribute OEM tuning files."""
+"""Install, verify or remove the P916F-PTL native SOF speaker profile."""
 import argparse
-import base64
-import copy
-import hashlib
-import json
+import ctypes as c
 import os
 from pathlib import Path
 import shutil
-import struct
-import subprocess as sp
-import xml.etree.ElementTree as ET
+import subprocess
+import tempfile
+import time
 
-ROOT = Path(__file__).resolve().parents[1]
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-DATA = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "easyeffects"
-DB = CONF / "easyeffects/db"
-UNIT = CONF / "systemd/user/xingyao-speakers.service"
-BACKUP = CONF / "xingyao/speaker-backup"
+from sof_eq import build
+
+CARD = "MECHREVO-XINGYAOSeries-XINGYAOSeries_P916F_PTL"
 SINK = "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker__sink"
-PRESET = "星耀 PTL - 全能均衡"
-PROFILES = {"natural": "星耀 PTL - 自然", "warm": "星耀 PTL - 温暖", "balanced": PRESET}
-FLAT = "星耀 PTL - 直通"
-KERNEL = "xingyao-1d05c008"
-IRS_SHA = "c2b22dcad0a243411d7e8fd6ac28cafec1a1d3e43588a2b93c44fd2cc7d7cee2"
-PRESET_SHA = "f15ac82c0a2f98e504910de5fed5f5d5acbdc26939f35e6a38f6c4049393b914"
+SYSTEM = Path("/usr/share/alsa/ucm2")
+BLOBS = SYSTEM / "blobs/sof/ipc4"
+PROFILE = Path("Intel/sof-hda-dsp/HiFi-sof.conf")
+DATA = Path.home() / ".local/share/xingyao-audio"
+ROOT = DATA / "sof-ucm2"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+DROP = CONF / "systemd/user/wireplumber.service.d/xingyao-curve.conf"
+ENV = "[Service]\nEnvironment=ALSA_CONFIG_UCM2=%h/.local/share/xingyao-audio/sof-ucm2\n"
+LEGACY = "xingyao-speakers.service"
+DRC = "Post Mixer Analog Playback DRC switch"
 
 
-def check(condition, message):
-    if not condition:
-        raise SystemExit(message)
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
 
 
-def run(*args):
-    sp.run(args, check=True)
+def run(*args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs).strip()
 
 
-def kernel(cab):
-    if not cab:
-        return (ROOT / "upstream/integrations/audio/mechrevo-star14-nahimic-raw-f32.irs").read_bytes()
-    raw = sp.check_output(["bsdtar", "-xOf", cab, "/Devices/1D05C008_InternalSpeakers.nsx"])
-    root = ET.fromstring(raw)
-    channels = []
-    for side in ("FL", "FR"):
-        data = root.findtext(f".//kSet_DeviceOptimizationFilter{side}/Value")
-        check(data, f"缺少 {side} 校正数据")
-        channels.append(struct.unpack("<2048f", base64.b64decode(data)))
-    samples = b"".join(struct.pack("<ff", *frame) for frame in zip(*channels))
-    return (struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 36 + len(samples), b"WAVEfmt ",
-                        16, 3, 2, 48000, 384000, 8, 32, b"data", len(samples)) + samples)
+def profile(text):
+    # alsa-ucm-conf 1.2.16.1 inverted both "Empty" conditions. Accept fixed releases too.
+    for endpoint, var in (("Headphones", "hpvol"), ("Speaker", "spkvol")):
+        old = f'True.SectionDevice."{endpoint}"'
+        new = f'False.SectionDevice."{endpoint}"'
+        text = text.replace(old, new)
+        require(text.count(new) == 1 and 'Empty "${var:' + var + '}"' in text,
+                "系统 UCM 条件已变更，请检查 HiFi-sof.conf")
+    marker = "# Merge this to Speaker subtree in HDA/HiFi-analog.conf"
+    require(text.count(marker) == 1 and "endpoint=Speaker drcswitch=on" in text and
+            "endpoint=Headphone drcswitch=off" in text, "未知 SOF 路由，停止安装")
+    return text.replace(marker, '''If.p916f {
+\tCondition {
+\t\tType String
+\t\tString1 "${CardLongName}"
+\t\tString2 "''' + CARD + '''"
+\t}
+\tTrue.Define.PostMixerAnalogPlaybackSpeakerIirBlob "${ConfTopDir}/p916f-iir.bin"
+}
+
+''' + marker)
 
 
-def tuned(original, warm=False):
-    """Keep the OEM FIR. Reduce gain and compression after speaker correction."""
-    preset = copy.deepcopy(original)
-    out = preset["output"]
-    # Keep sub-bass out of the drivers. No synthetic bass or de-essing in natural.
-    for plugin in ("bass_enhancer#0", "deesser#0"):
-        if warm and plugin == "bass_enhancer#0":
-            out[plugin].update(amount=-10.0, harmonics=3.0)
-            continue
-        out["plugins_order"].remove(plugin)
-        del out[plugin]
-    eq = out["equalizer#0"]
-    eq["pitch-left"] = eq["pitch-right"] = 0.0
-    # The FIR itself has a strong 10–12 kHz lift. Avoid an extra treble shelf.
-    bands = [
-        (250, 3.5 if warm else 2.0, 2.02, 0.71),
-        (1250, -2.5, 2.0, 0.71),
-        (1414, 1.5 if warm else 2.0, 0.45, 2.75),
-        (3200, 0.5 if warm else 1.0, 1.1, 1.24),
-        (8000, -1.5 if warm else 0.0, 0.707, 1.92),
-    ]
-    for channel in ("left", "right"):
-        for i, (freq, gain, q, width) in enumerate(bands):
-            eq[channel][f"band{i}"].update(frequency=float(freq), gain=gain, q=q, width=width)
-    comp = out["multiband_compressor#0"]
-    comp["output-gain"] = 0.0
-    # Maintain stronger excursion control below 200 Hz and relax the mids.
-    for i, (threshold, ratio, attack, release, makeup) in enumerate([
-        (-24, 4.0, 8, 140, 1.0),
-        (-20, 2.2, 14, 120, 2.0),
-        (-18, 1.5, 18, 120, 1.5),
-        (-18, 1.6, 12, 100, 1.0),
-    ]):
-        comp[f"band{i}"].update({
-            "attack-threshold": float(threshold), "release-threshold": float(threshold - 6),
-            "attack-time": float(attack), "release-time": float(release),
-            "ratio": ratio, "makeup": makeup,
-        })
-    return preset
+def equalizer():
+    return build((BLOBS / "eq_iir/highpass_100hz_0db_48khz.bin").read_bytes())
 
 
-def output_files(cab, profile="natural"):
-    ir = kernel(cab)
-    check(hashlib.sha256(ir).hexdigest() == IRS_SHA, "卷积核与已验证版本不同，停止安装")
-    raw = (ROOT / "upstream/integrations/audio/output/机械革命原厂-全能均衡.json").read_bytes()
-    check(hashlib.sha256(raw).hexdigest() == PRESET_SHA, "参考预设已变更，请核对参考仓库版本")
-    preset = json.loads(raw)
-    preset["output"]["convolver#0"]["kernel-name"] = KERNEL
-    flat = {"output": {"blocklist": [], "plugins_order": []}}
-    files = {DATA / "irs" / f"{KERNEL}.irs": ir}
-    for name, settings in ((PRESET, preset), (FLAT, flat),
-                           (PROFILES["natural"], tuned(preset)),
-                           (PROFILES["warm"], tuned(preset, warm=True))):
-        files[DATA / "output" / f"{name}.json"] = json.dumps(settings, indent=2).encode()
-    # EasyEffects initially reports the UCM sink with an empty route.
-    for route in ("", "Speaker"):
-        entry = {"device": SINK, "device-description": "Xingyao PTL Speaker",
-                 "device-profile": route, "preset-name": PROFILES[profile]}
-        files[DATA / "autoload/output" / f"{SINK}:{route}.json"] = json.dumps(entry).encode()
-    return files
+def prepare(root):
+    # Keep system definitions live, including new DSP defaults on package updates.
+    dirs = [Path(d) for d in (".", "Intel", "Intel/sof-hda-dsp", "conf.d",
+                              "conf.d/sof-hda-dsp")]
+    for folder in dirs:
+        (root / folder).mkdir(exist_ok=True)
+        for src in (SYSTEM / folder).iterdir():
+            rel = src.relative_to(SYSTEM)
+            if rel in dirs or rel == PROFILE:
+                continue
+            dest = root / rel
+            if folder == dirs[-1] and src.is_symlink():
+                dest.symlink_to(os.readlink(src))
+            else:
+                dest.symlink_to(src)
+    (root / PROFILE).write_text(profile((SYSTEM / PROFILE).read_text()))
+    (root / "p916f-iir.bin").write_bytes(equalizer())
+    info = run("alsaucm", "-c", "hw:sofhdadsp", "dump", "text",
+               env=dict(os.environ, ALSA_CONFIG_UCM2=str(root)))
+    require("Speaker Playback Volume" in info and "Headphone Playback Volume" in info,
+            "UCM 播放路由验证失败")
 
 
-def select(profile, cab):
-    """Also upgrade a previous two-preset install without resetting the EE database."""
-    manifest = BACKUP / "files.json"
-    check(manifest.is_file() and UNIT.exists(), "请先安装星耀扬声器校正")
-    owned = json.loads(manifest.read_text())
-    name = PROFILES[profile]
-    if cab or not (DATA / "output" / f"{name}.json").exists():
-        files = output_files(cab, profile)
-        check((DATA / "irs" / f"{KERNEL}.irs").read_bytes() == files[DATA / "irs" / f"{KERNEL}.irs"],
-              "当前使用的卷积核与驱动不一致")
-        for key in ("natural", "warm"):
-            path = DATA / "output" / f"{PROFILES[key]}.json"
-            check(not path.exists() or str(path) in owned, f"已有同名预设：{path}")
-        for key in ("natural", "warm"):
-            path = DATA / "output" / f"{PROFILES[key]}.json"
-            path.write_bytes(files[path])
-            if str(path) not in owned:
-                owned.append(str(path))
-        manifest.write_text(json.dumps(owned))
-    for route in ("", "Speaker"):
-        path = DATA / "autoload/output" / f"{SINK}:{route}.json"
-        entry = json.loads(path.read_text())
-        check(entry["device"] == SINK, "设备不匹配")
-        entry["preset-name"] = name
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(entry))
-        tmp.replace(path)
-    run("systemctl", "--user", "start", UNIT.name)
-    if sp.check_output(["pactl", "get-default-sink"], text=True).strip() == SINK:
-        run("easyeffects", "-l", name)
-    print("内置扬声器默认预设：", name)
+def controls(values=None):
+    """Read ALSA TLVs; writing is reserved for rollback and removal."""
+    lib = c.CDLL("libasound.so.2")
+    ctl = c.c_void_p()
+    result = {}
+
+    def checked(code):
+        if code < 0:
+            raise OSError(-code, os.strerror(-code))
+
+    checked(lib.snd_ctl_open(c.byref(ctl), b"hw:sofhdadsp", 0))
+    try:
+        for name in ("IIR Eq", "FIR Eq", "DRC"):
+            elem = c.c_void_p()
+            checked(lib.snd_ctl_elem_id_malloc(c.byref(elem)))
+            try:
+                lib.snd_ctl_elem_id_set_interface(elem, 2)
+                lib.snd_ctl_elem_id_set_name(elem, f"Post Mixer Analog Playback {name} bytes".encode())
+                if values is not None:
+                    checked(lib.snd_ctl_elem_tlv_write(ctl, elem, values[name]))
+                buf = c.create_string_buffer(8192)
+                checked(lib.snd_ctl_elem_tlv_read(ctl, elem, buf, len(buf)))
+                size = int.from_bytes(buf.raw[4:8], "little") + 8
+                require(40 <= size <= len(buf), f"{name} 长度异常")
+                result[name] = buf.raw[:size]
+            finally:
+                lib.snd_ctl_elem_id_free(elem)
+    finally:
+        lib.snd_ctl_close(ctl)
+    return result
 
 
-def install(cab):
-    check(Path("/sys/class/dmi/id/board_name").read_text().strip() == "XINGYAO Series-P916F-PTL",
-          "只支持 P916F-PTL")
-    check(any("Subsystem Id: 0x1d05c008" in p.read_text() for p in Path("/proc/asound").glob("card*/codec#*")),
-          "未检测到 1D05C008")
-    check(SINK in sp.check_output(["pactl", "list", "short", "sinks"], text=True), "未发现内置扬声器")
-    check(not BACKUP.exists() and not UNIT.exists(), "已经安装，请勿重复执行")
-    check(sp.run(["pgrep", "-x", "-u", str(os.getuid()), "easyeffects"], stdout=sp.DEVNULL).returncode == 1,
-          "请先退出 EasyEffects")
-    for tool in ("easyeffects", "kwriteconfig6", "systemctl"):
-        check(shutil.which(tool), f"缺少 {tool}")
-    files = output_files(cab)
-    for path in files:
-        check(not path.exists(), f"保留已有文件，取消安装：{path}")
-    check(not any((DATA / "autoload/output").glob("*.json")), "已有 EasyEffects 自动加载规则，请手动合并")
-    BACKUP.mkdir(parents=True)
-    if DB.exists():
-        shutil.copytree(DB, BACKUP / "db")
-    (BACKUP / "files.json").write_text(json.dumps([str(p) for p in files]))
-    for path, data in files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-    DB.mkdir(parents=True, exist_ok=True)
-    # On first construction EasyEffects reads the kernel before applying the preset.
-    conv = DB / "convolverrc"
-    if not conv.exists():
-        conv.write_text(f"[soe][Convolver#0]\nautogain=false\nkernelName={KERNEL}\n")
-    for group, key, value in [
-        ("Window", "outputAutoloadingUsesFallback", "true"),
-        ("Window", "outputAutoloadingFallbackPreset", FLAT),
-        ("EffectsPipelines", "processAllInputs", "false"),
-        ("EffectsPipelines", "processAllOutputs", "true"),
-    ]:
-        run("kwriteconfig6", "--file", DB / "easyeffectsrc", "--group", group, "--key", key, value)
-    UNIT.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "systemd/xingyao-speakers.service", UNIT)
+def drc_on():
+    return "[on]" in run("amixer", "-c", "sofhdadsp", "sget", DRC)
+
+
+def restore(values, enabled):
+    run("amixer", "-q", "-c", "sofhdadsp", "sset", DRC, "off")
+    require(controls(values) == values, "SOF 参数还原失败")
+    if enabled:
+        run("amixer", "-q", "-c", "sofhdadsp", "sset", DRC, "on")
+
+
+def verify():
+    expected = {"IIR Eq": equalizer(), "FIR Eq": (BLOBS / "eq_fir/pass.bin").read_bytes(),
+                "DRC": (BLOBS / "drc/speaker_default.bin").read_bytes()}
+    actual = controls()
+    for name, value in expected.items():
+        require(actual[name] == value, f"{name} 与星耀配置不匹配")
+    require(drc_on(), "扬声器 DRC 未开启")
+    require("easyeffects_sink" not in run("pactl", "list", "short", "sinks"),
+            "EasyEffects 仍在运行，请退出后重试")
+    print("P916F-PTL：原生 SOF 八段 IIR、直通 FIR 和扬声器 DRC 回读通过")
+
+
+def restart():
     run("systemctl", "--user", "daemon-reload")
-    run("systemctl", "--user", "enable", "--now", UNIT.name)
+    run("systemctl", "--user", "restart", "wireplumber")
+    for _ in range(60):
+        if SINK in run("pactl", "list", "short", "sinks") and run("pactl", "get-default-sink") == SINK:
+            return
+        time.sleep(.1)
+    raise RuntimeError("WirePlumber 未恢复内置扬声器")
 
 
-def remove():
-    manifest = BACKUP / "files.json"
-    check(manifest.is_file(), "没有找到本程序的安装记录")
-    if UNIT.exists():
-        run("systemctl", "--user", "disable", "--now", UNIT.name)
-        UNIT.unlink()
-        run("systemctl", "--user", "daemon-reload")
-    check(sp.run(["pgrep", "-x", "-u", str(os.getuid()), "easyeffects"], stdout=sp.DEVNULL).returncode == 1,
-          "请退出其他 EasyEffects 进程，再次执行 remove")
-    for path in json.loads(manifest.read_text()):
-        Path(path).unlink(missing_ok=True)
-    # Keep any settings changed while the service was installed.
-    import tempfile
-    saved = Path(tempfile.mkdtemp(prefix="speaker-removed-", dir=BACKUP.parent))
-    if DB.exists():
-        DB.rename(saved / "db")
-    if (BACKUP / "db").exists():
-        (BACKUP / "db").rename(DB)
-    manifest.unlink()
-    BACKUP.rmdir()
-    print(f"已恢复安装前的 EasyEffects 配置。卸载时的设置保存在 {saved}")
+def change(install):
+    existing = DROP.exists()
+    require(not DROP.is_symlink() and not ROOT.is_symlink(), "配置路径为符号链接，停止操作")
+    require(existing == ROOT.exists() and (not existing or
+            (DROP.read_text() == ENV and (ROOT / "p916f-iir.bin").is_file()
+             and "If.p916f" in (ROOT / PROFILE).read_text())), "已有其他配置，停止操作")
+    if not install and not existing:
+        print("未安装")
+        return
+    if existing:
+        # Only replace a generated overlay. Never discard extra local files.
+        for entry in ROOT.rglob("*"):
+            if not entry.is_symlink() and not entry.is_dir():
+                require(entry.relative_to(ROOT) in (PROFILE, Path("p916f-iir.bin")),
+                        f"发现额外文件，停止操作：{entry}")
+    old = controls()
+    enabled = drc_on()
+    DATA.mkdir(parents=True, exist_ok=True)
+    DROP.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+        stage, backup = Path(tmp) / "new", Path(tmp) / "previous"
+        if install:
+            prepare(stage)
+        legacy = install and (CONF / "systemd/user" / LEGACY).is_file()
+        active = legacy and run("systemctl", "--user", "show", LEGACY,
+                                "-p", "ActiveState", "--value") == "active"
+        if active:
+            run("systemctl", "--user", "stop", LEGACY)
+        try:
+            require("easyeffects_sink" not in run("pactl", "list", "short", "sinks"),
+                    "请退出 EasyEffects 并关闭其独立自启")
+            if existing:
+                ROOT.rename(backup)
+            if install:
+                stage.rename(ROOT)
+                DROP.write_text(ENV)
+            else:
+                DROP.unlink()
+                # Older UCM never programs the DSP; clear the cached speaker response.
+                restore({key: (BLOBS / path).read_bytes() for key, path in
+                         (("IIR Eq", "eq_iir/pass.bin"), ("FIR Eq", "eq_fir/pass.bin"),
+                          ("DRC", "drc/passthrough.bin"))}, False)
+            restart()
+            if install:
+                verify()
+                if legacy:
+                    run("systemctl", "--user", "disable", LEGACY)
+            else:
+                print("已恢复系统 UCM")
+        except BaseException:
+            if backup.exists() or (not existing and ROOT.exists()):
+                if ROOT.exists():
+                    ROOT.rename(stage)
+                if existing:
+                    backup.rename(ROOT)
+                    DROP.write_text(ENV)
+                else:
+                    DROP.unlink(missing_ok=True)
+                restore(old, enabled)
+                restart()
+            if active:
+                run("systemctl", "--user", "start", LEGACY)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "check", "remove"))
+    action = parser.parse_args().action
+    require(os.geteuid() != 0, "请用普通桌面用户运行")
+    pci = Path("/sys/bus/pci/devices/0000:00:1f.3")
+    require(CARD in Path("/proc/asound/cards").read_text() and
+            (pci / "subsystem_vendor").read_text().strip() == "0x1d05" and
+            (pci / "subsystem_device").read_text().strip() == "0xc008",
+            "仅支持星耀 P916F-PTL / 1D05C008")
+    if action == "check":
+        require(SINK in run("pactl", "list", "short", "sinks"), "请先拔下耳机")
+        verify()
+        return
+    require(run("pactl", "get-default-sink") == SINK, "请先拔下耳机并选择内置扬声器")
+    require(not run("pactl", "list", "short", "sink-inputs") and
+            not run("pactl", "list", "short", "source-outputs"), "请先停止播放和录音")
+    change(action == "install")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["install", "remove", *PROFILES])
-    parser.add_argument("--cab", type=Path)
-    args = parser.parse_args()
-    check(os.getuid() != 0, "请以桌面用户运行")
-    if args.action == "install":
-        install(args.cab)
-    elif args.action == "remove":
-        remove()
-    else:
-        select(args.action, args.cab)
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error))

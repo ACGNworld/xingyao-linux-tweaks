@@ -100,44 +100,26 @@ PMC2 发送命令。普通 `status` 读取 EC 性能档位，限充信息只读�
 
 托盘与 CLI 均通过 `pkexec` 调用独立助手。端口超时或校验失败会中止；可能已有部分参数生效，需重新核对。
 
-## 内置扬声器校正（可选）
+## 内置扬声器校正（可选，原生 Intel SOF）
 
-P916F-PTL 的 Intel SOF + Realtek ALC256 使用子系统 ID `1D05C008`。本机 Windows
-驱动中 Nahimic `NH3ProductSettings.cab` 的 `1D05C008_InternalSpeakers.nsx` 左右声道
-FIR 与参考项目 `1D05E004` 的卷积核逐样本一致（48 kHz，2048 taps，双声道 float32）。
-使用 EasyEffects 8.3.3，默认加载自然预设。三套预设都保留高通、卷积、EQ、多段压缩和限幅。
-保留 Intel UCM 路由，不安装 AMD 的麦克风规则，不修改全局 PipeWire 缓冲。
+仅适用于星耀 P916F-PTL（Realtek ALC256，`1D05C008`，SOF IPC4）。通过 ALSA UCM
+为内置扬声器加载 48 kHz 八段 IIR 均衡和 SOF 扬声器动态处理，保留系统硬件音量控制。
+无需 Windows 驱动文件、EasyEffects 或额外常驻服务。详见[硬件说明](docs/hardware.md#内置扬声器)。
 
-独立安装，以普通桌面用户运行。请先退出 EasyEffects 并关闭其其他自启方式。
-脚本备份 `~/.config/easyeffects/db`，会设置输出自动处理、关闭输入自动处理，并为无匹配输出选择直通。
-已有其他输出自动加载规则时停止安装。需要以下参考项目中的预设；若本地已有该版本的 `upstream/` 可跳过克隆。
+在 PipeWire + WirePlumber 桌面中以普通用户运行。安装和卸载会重启用户的 WirePlumber，
+请拔下耳机、选择内置扬声器并停止播放和录音。升级时脚本会停用旧版 `xingyao-speakers.service`，
+保留个人预设；若另有 EasyEffects 自启，请先关闭。首次试听从低音量开始。
 
 ```sh
-sudo pacman -S --needed easyeffects calf lsp-plugins-lv2 libpulse libarchive python kconfig procps-ng
-git clone https://github.com/dwdcth/mechrevo-xingyao14-linux-tweaks.git upstream
-git -C upstream checkout dd40f0f70a3074da05c37849c033e246f2f64df1
-python audio/speakers.py install
+sudo pacman -S --needed python alsa-utils alsa-ucm-conf sof-firmware libpulse
+python audio/speakers.py install   # 安装或更新
+python audio/speakers.py check     # 只读回查声卡 IIR、FIR、DRC
+python audio/speakers.py remove    # 恢复系统 UCM
 ```
 
-也可在上述安装命令中加 `--cab "/路径/NH3ProductSettings.cab"`，从本机 Windows
-`Windows/System32/DriverStore/FileRepository/avolutenh3ext.inf_*/` 或
-`Driver/Package/17.Nahimic/Drivers/Extension-*/` 中的驱动提取 FIR。
-两种来源均校验相同的 SHA-256。厂商卷积核和预设仅在本地使用，不随此仓库发布。
-
-```sh
-python audio/speakers.py natural   # 自然：减少中频压缩，关闭虚拟低音、消齿音
-python audio/speakers.py warm      # 温暖：适量低频泛音，收敛高频
-python audio/speakers.py balanced  # 原全能均衡：更强的压缩与响度补偿
-easyeffects -s                   # 当前预设；非内置扬声器默认加载星耀 PTL - 直通
-easyeffects -b 3                 # 2 表示音效已启用
-easyeffects -b 1                 # 临时旁路，便于对比；-b 2 恢复
-systemctl --user status xingyao-speakers.service
-python audio/speakers.py remove  # 单独卸载音效、恢复安装前的设置
-```
-
-以上三个脚本命令会更新扬声器的自动加载规则。旧版升级时保留 `upstream/` 并运行一次 `natural`。
-也可在 EasyEffects 输出预设中临时切换。首次试听建议从小音量开始，对比时尽量匹配听感响度，
-应用及系统音量均不要超过 100%。主程序的卸载脚本不影响这个独立组件。
+配置位于 `~/.local/share/xingyao-audio/sof-ucm2/`，由用户级
+`wireplumber.service.d/xingyao-curve.conf` 指定。每次更新 `alsa-ucm-conf` 后建议重新运行
+`install` 以刷新路由定义。扬声器组件独立安装，主程序的卸载脚本不处理它。
 
 ## KDE 锁屏直接使用指纹（可选）
 
