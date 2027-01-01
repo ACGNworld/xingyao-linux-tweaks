@@ -121,29 +121,54 @@ python audio/speakers.py remove    # 恢复系统 UCM
 `wireplumber.service.d/xingyao-curve.conf` 指定。每次更新 `alsa-ucm-conf` 后建议重新运行
 `install` 以刷新路由定义。扬声器组件独立安装，主程序的卸载脚本不处理它。
 
-### 3.5 mm 耳机手动切换（可选）
+## 3.5 mm 耳机自动切换（P916F-PTL，独立可选）
 
-仅用于 P916F-PTL 上耳机能出声、插入后 `amixer -c sofhdadsp cget "iface=CARD,name='Headphone Jack'"`
-仍显示 `off` 的情况。此选项在上述扬声器校正的基础上忽略耳机插孔检测，保留麦克风检测。
-**插拔不会自动切换输出**。请先选中内置扬声器并停止播放和录音，再运行：
+本机 Realtek ALC256（`10ec:0256`，子系统 `1d05:c008`）的耳机检测复位位一直置位。
+系统服务在开机和睡眠恢复时检查系数 `0x1b`，仅在读到 `0x8a4b` 时清除 bit 15，
+写入 `0x0a4b` 并回读。无需改内核。用户服务监听 PipeWire Pulse 事件，通过 ALSA
+确认插拔，切换 SOF HiFi 配置，拔出后恢复之前的默认输出。已实测内置扬声器和 HDMI1。
 
-```sh
-python audio/speakers.py install --manual-headphones
-bash audio/shortcuts.sh install
-~/.local/bin/xy-audio hp       # 有线耳机
-~/.local/bin/xy-audio hdmi     # 显示器 HDMI1
-~/.local/bin/xy-audio speaker  # 内置扬声器
-```
+依赖 `python`、`alsa-utils`、`libpulse`、`pipewire-pulse` 和 `wireplumber`。
+此功能独立于扬声器 EQ，主程序的安装和卸载脚本不处理它。
 
-也可在 KDE 中按 `Alt + Space` 搜索“切换到”。再次执行 `install` 会沿用已有的耳机设置。
-要恢复插孔检测并保留扬声器校正，切回内置扬声器后执行：
+**从旧版升级**：仅当曾启用旧版手动模式、尚未恢复插孔检测时，先拔下耳机，
+切回内置扬声器并停止播放和录音。用旧版提交中的脚本恢复检测并清理快捷入口，保留 EQ：
 
 ```sh
-python audio/speakers.py install --no-manual-headphones
-bash audio/shortcuts.sh remove
+legacy=$(mktemp -d)
+git archive 7df50cc audio | tar -x -C "$legacy"
+python "$legacy/audio/speakers.py" install --no-manual-headphones
+bash "$legacy/audio/shortcuts.sh" remove
 ```
 
-如需同时移除扬声器校正，将第一条替换为 `python audio/speakers.py remove`。
+**安装或更新**：停止播放后在仓库根目录运行。系统服务启动成功后再安装用户服务：
+
+```sh
+sudo install -Dm644 audio/jack_detect.py /usr/local/libexec/xingyao-jack-detect.py
+sudo install -Dm644 systemd/xingyao-jack-detect.service /etc/systemd/system/xingyao-jack-detect.service
+sudo systemctl daemon-reload
+sudo systemctl start xingyao-jack-detect.service
+sudo systemctl enable xingyao-jack-detect.service
+install -Dm644 audio/auto_output.py ~/.local/libexec/xingyao-auto-output.py
+install -Dm644 systemd/xingyao-auto-output.service ~/.config/systemd/user/xingyao-auto-output.service
+systemctl --user daemon-reload
+systemctl --user enable xingyao-auto-output.service
+systemctl --user restart xingyao-auto-output.service
+```
+
+用 `journalctl -b -u xingyao-jack-detect` 查看寄存器回读，用
+`journalctl --user -b -u xingyao-auto-output` 查看切换记录。以下命令移除两个服务，
+不向声卡写回复位位，也不影响扬声器 EQ：
+
+```sh
+systemctl --user disable --now xingyao-auto-output.service
+rm -f ~/.config/systemd/user/xingyao-auto-output.service ~/.local/libexec/xingyao-auto-output.py
+rm -f ~/.local/state/xingyao-audio/previous-sink
+systemctl --user daemon-reload
+sudo systemctl disable --now xingyao-jack-detect.service
+sudo rm -f /etc/systemd/system/xingyao-jack-detect.service /usr/local/libexec/xingyao-jack-detect.py
+sudo systemctl daemon-reload
+```
 
 ## KDE 锁屏直接使用指纹（可选）
 

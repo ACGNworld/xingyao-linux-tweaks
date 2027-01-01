@@ -15,8 +15,6 @@ SINK = "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker_
 SYSTEM = Path("/usr/share/alsa/ucm2")
 BLOBS = SYSTEM / "blobs/sof/ipc4"
 PROFILE = Path("Intel/sof-hda-dsp/HiFi-sof.conf")
-MANUAL = Path("HDA-manual/HiFi-analog.conf")
-MARKER = "# Manual headphone selection on P916F"
 DATA = Path.home() / ".local/share/xingyao-audio"
 ROOT = DATA / "sof-ucm2"
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -62,28 +60,7 @@ def equalizer():
     return build((BLOBS / "eq_iir/highpass_100hz_0db_48khz.bin").read_bytes())
 
 
-def manual_profile(text):
-    jack = 'JackControl "${var:hpjack}"'
-    require(text.count(jack) == 1 and 'SectionDevice."Headphones"' in text.split(jack)[0],
-            "未知耳机检测配置，停止安装")
-    return text.replace(jack, MARKER)
-
-
-def enable_manual(root):
-    hda = root / "HDA"
-    target = root / MANUAL
-    target.parent.mkdir()
-    for src in hda.iterdir():
-        if src.name == target.name:
-            target.write_text(manual_profile(src.read_text()))
-        else:
-            (target.parent / src.name).symlink_to(src.resolve())
-    require(target.is_file(), "缺少 HDA 模拟输出配置")
-    hda.rename(root / "HDA-original")
-    hda.symlink_to(MANUAL.parent)
-
-
-def prepare(root, manual=False):
+def prepare(root):
     # Keep system definitions live, including new DSP defaults on package updates.
     dirs = [Path(d) for d in (".", "Intel", "Intel/sof-hda-dsp", "conf.d",
                               "conf.d/sof-hda-dsp")]
@@ -100,8 +77,6 @@ def prepare(root, manual=False):
                 dest.symlink_to(src)
     (root / PROFILE).write_text(profile((SYSTEM / PROFILE).read_text()))
     (root / "p916f-iir.bin").write_bytes(equalizer())
-    if manual:
-        enable_manual(root)
     info = run("alsaucm", "-c", "hw:sofhdadsp", "dump", "text",
                env=dict(os.environ, ALSA_CONFIG_UCM2=str(root)))
     require("Speaker Playback Volume" in info and "Headphone Playback Volume" in info,
@@ -173,7 +148,7 @@ def restart():
     raise RuntimeError("WirePlumber 未恢复内置扬声器")
 
 
-def change(install, manual=None):
+def change(install):
     existing = DROP.exists()
     require(not DROP.is_symlink() and not ROOT.is_symlink(), "配置路径为符号链接，停止操作")
     require(existing == ROOT.exists() and (not existing or
@@ -182,15 +157,11 @@ def change(install, manual=None):
     if not install and not existing:
         print("未安装")
         return
-    has_manual = (ROOT / MANUAL).is_file()
-    if has_manual:
-        require((ROOT / "HDA").is_symlink() and (ROOT / "HDA").readlink() == MANUAL.parent
-                and MARKER in (ROOT / MANUAL).read_text(), "未知手动耳机配置，停止操作")
     if existing:
         # Only replace a generated overlay. Never discard extra local files.
         for entry in ROOT.rglob("*"):
             if not entry.is_symlink() and not entry.is_dir():
-                require(entry.relative_to(ROOT) in (PROFILE, Path("p916f-iir.bin"), MANUAL),
+                require(entry.relative_to(ROOT) in (PROFILE, Path("p916f-iir.bin")),
                         f"发现额外文件，停止操作：{entry}")
     old = controls()
     enabled = drc_on()
@@ -199,7 +170,7 @@ def change(install, manual=None):
     with tempfile.TemporaryDirectory(dir=DATA) as tmp:
         stage, backup = Path(tmp) / "new", Path(tmp) / "previous"
         if install:
-            prepare(stage, has_manual if manual is None else manual)
+            prepare(stage)
         legacy = install and (CONF / "systemd/user" / LEGACY).is_file()
         active = legacy and run("systemctl", "--user", "show", LEGACY,
                                 "-p", "ActiveState", "--value") == "active"
@@ -245,12 +216,7 @@ def change(install, manual=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("install", "check", "remove"))
-    parser.add_argument("--manual-headphones", action=argparse.BooleanOptionalAction,
-                        help="安装时允许手动选择未检测到的耳机，省略则沿用已有设置")
-    args = parser.parse_args()
-    action = args.action
-    if action != "install" and args.manual_headphones is not None:
-        parser.error("耳机检测选项仅适用于 install")
+    action = parser.parse_args().action
     require(os.geteuid() != 0, "请用普通桌面用户运行")
     pci = Path("/sys/bus/pci/devices/0000:00:1f.3")
     require(CARD in Path("/proc/asound/cards").read_text() and
@@ -264,7 +230,7 @@ def main():
     require(run("pactl", "get-default-sink") == SINK, "请先拔下耳机并选择内置扬声器")
     require(not run("pactl", "list", "short", "sink-inputs") and
             not run("pactl", "list", "short", "source-outputs"), "请先停止播放和录音")
-    change(action == "install", args.manual_headphones)
+    change(action == "install")
 
 
 if __name__ == "__main__":

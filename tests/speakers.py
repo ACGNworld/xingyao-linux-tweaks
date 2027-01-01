@@ -47,13 +47,10 @@ True.SectionDevice."Speaker" { endpoint=Speaker drcswitch=on }'''
                 (base / name).parent.mkdir()
                 (base / name).write_bytes(b"pass")
 
-            def prepare(stage, manual):
+            def prepare(stage):
                 (stage / audio.PROFILE).parent.mkdir(parents=True)
                 (stage / audio.PROFILE).write_text("If.p916f")
                 (stage / "p916f-iir.bin").write_bytes(b"new")
-                if manual:
-                    (stage / "HDA").symlink_to(base / "stock")
-                    audio.enable_manual(stage)
 
             with patch.multiple(audio, ROOT=root, DROP=drop, DATA=base, CONF=base,
                                 BLOBS=base, prepare=prepare, run=lambda *args: "",
@@ -71,22 +68,6 @@ True.SectionDevice."Speaker" { endpoint=Speaker drcswitch=on }'''
                 verify.side_effect = None
                 audio.change(True)
                 self.assertEqual(blob.read_bytes(), b"new")
-                stock = base / "stock"
-                stock.mkdir()
-                analog = stock / audio.MANUAL.name
-                text = 'SectionDevice."Headphones" { JackControl "${var:hpjack}" }\nJackControl "Mic Jack"'
-                analog.write_text(text)
-                with self.assertRaises(RuntimeError):
-                    audio.manual_profile(text + text)
-                audio.change(True, True)
-                audio.change(True)
-                self.assertEqual(analog.read_text(), text)
-                result = (root / "HDA" / analog.name).read_text()
-                self.assertIn('JackControl "Mic Jack"', result)
-                self.assertNotIn("hpjack", result)
-                audio.change(True, False)
-                self.assertFalse((root / audio.MANUAL).exists())
-                audio.change(True, True)
                 audio.change(False)
                 self.assertFalse(drop.exists())
                 self.assertFalse(root.exists())

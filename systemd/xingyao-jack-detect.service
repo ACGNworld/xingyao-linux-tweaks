@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable P916F-PTL ALC256 headphone jack detection
+After=sound.target systemd-suspend.service systemd-hibernate.service systemd-hybrid-sleep.service systemd-suspend-then-hibernate.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python -IS /usr/local/libexec/xingyao-jack-detect.py
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
